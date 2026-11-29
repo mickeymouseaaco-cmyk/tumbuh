@@ -39,7 +39,9 @@ const L = {
     dentist: 'Doktor gigi sahkan',
     parentBadge: 'Pemerhatian ibu bapa',
     dentistBadge: 'Disahkan doktor gigi',
-    what: 'Apa yang dilihat?',
+    what: 'Apa yang anda nampak?',
+    dentistAsk: 'Doktor gigi sudah periksa?',
+    history: 'Sejarah',
     whatD: 'Apa kata doktor gigi?',
     date: 'Tarikh',
     changeDate: 'Tukar tarikh',
@@ -51,7 +53,7 @@ const L = {
     save: 'Simpan rekod',
     cancel: 'Batal',
     saved: 'Rekod disimpan',
-    notDiag: 'Pemerhatian ibu bapa bukan diagnosis. Hanya doktor gigi boleh mengesahkan gigi reput.',
+    notDiag: 'Ini pemerhatian anda, bukan diagnosis. Hanya doktor gigi boleh mengesahkan gigi reput.',
     del: 'Padam',
     delAgain: 'Tekan lagi',
     photoMissing: 'Foto ada di telefon lain',
@@ -74,6 +76,8 @@ const L = {
     parentBadge: 'Parent observation',
     dentistBadge: 'Dentist confirmed',
     what: 'What do you see?',
+    dentistAsk: 'Has a dentist checked it?',
+    history: 'History',
     whatD: 'What did the dentist say?',
     date: 'Date',
     changeDate: 'Change date',
@@ -85,7 +89,7 @@ const L = {
     save: 'Save record',
     cancel: 'Cancel',
     saved: 'Record saved',
-    notDiag: 'A parent’s observation is not a diagnosis. Only a dentist can confirm tooth decay.',
+    notDiag: 'This is what you noticed, not a diagnosis. Only a dentist can confirm tooth decay.',
     del: 'Delete',
     delAgain: 'Tap again',
     photoMissing: 'Photo is on another phone',
@@ -158,108 +162,83 @@ function EntryCard({ e, onDelete }: { e: Entry; onDelete: () => void }) {
   );
 }
 
-/** New record form. */
-function NewRecord({ tooth, onDone }: { tooth: string; onDone: (saved: boolean) => void }) {
+/**
+ * What the parent sees, in one tap. Tapping a choice saves it straight away (today, as a parent observation);
+ * tapping another one today replaces it, and tapping the chosen one again clears it. A dentist's finding
+ * is one tap more, behind "Doktor gigi sudah periksa?".
+ */
+function QuickFindings({ tooth }: { tooth: string }) {
   const { c } = useTheme();
-  const { lang, addEntry } = useStore();
+  const { lang, records, addEntry, removeEntry } = useStore();
   const s = L[lang];
-  const [by, setBy] = useState<By>('parent');
-  const [finding, setFinding] = useState('');
-  const [note, setNote] = useState('');
-  const [date, setDate] = useState(toKey(new Date()));
-  const [picking, setPicking] = useState(false);
-  const [photo, setPhoto] = useState<string | null>(null);
-  const f = finding ? findingOf(finding) : null;
-  const chip = (on: boolean) => ({ minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center' as const, backgroundColor: on ? c.accentSoft : c.surface, borderWidth: 1, borderColor: on ? c.accent : c.border });
+  const [dentist, setDentist] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const list = sorted(records[tooth]);
+  const today = toKey(new Date());
+  const current = list[0];
 
-  const save = async () => {
-    if (!finding) return;
-    const photoId = photo ? await savePhoto(photo).catch(() => undefined) : undefined;
-    addEntry(tooth, { id: `e${Date.now().toString(36)}`, date, by, finding, note: note.trim().slice(0, 400), ...(photoId ? { photo: photoId } : {}) });
+  const pick = (key: string, by: By) => {
+    const todays = list.find((e) => e.by === by && e.date === today && !e.photo && !e.note);
+    if (todays?.finding === key) {
+      // tapped the chosen one again: clear it
+      haptic.soft();
+      removeEntry(tooth, todays.id);
+      return;
+    }
+    if (todays) removeEntry(tooth, todays.id);
+    addEntry(tooth, { id: `e${Date.now().toString(36)}`, date: today, by, finding: key, note: '' });
     haptic.success();
-    onDone(true);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1800);
   };
+  const chips = (by: By) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {FINDINGS.filter((x) => x.by === by && !x.key.endsWith('-other')).map((x) => {
+        const on = current?.finding === x.key;
+        const t = tone(c, x.tone);
+        return (
+          <PressableScale key={x.key} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => pick(x.key, by)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: on ? t.bg : c.surface, borderWidth: 1.5, borderColor: on ? t.fg : c.border }}>
+            {on ? <Check size={15} color={t.fg} strokeWidth={3} /> : null}
+            <T style={[typo.label, { color: on ? t.fg : c.text }]}>{x[lang]}</T>
+          </PressableScale>
+        );
+      })}
+    </View>
+  );
+  const f = current ? findingOf(current.finding) : null;
+  const advice = f && current?.by === 'parent' ? (lang === 'bm' ? f.adviceBm : f.adviceEn) : null;
 
   return (
-    <Animated.View entering={FadeIn.duration(motion.base)} style={{ gap: 14, padding: 16, borderRadius: radius.card, backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.borderStrong }}>
-      {/* who */}
-      <View style={{ gap: 8 }}>
-        <T style={[typo.caption, { color: c.textMuted }]}>{s.who}</T>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {(['parent', 'dentist'] as By[]).map((b) => {
-            const on = by === b;
-            const Icon = b === 'dentist' ? Stethoscope : Eye;
-            return (
-              <PressableScale key={b} accessibilityRole="radio" accessibilityState={{ checked: on }}
-                onPress={() => { haptic.tap(); setBy(b); setFinding(''); }}
-                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 46, borderRadius: radius.pill, backgroundColor: on ? c.brandSoft : c.surface, borderWidth: 1, borderColor: on ? c.brand : c.border }}>
-                <Icon size={16} color={on ? c.onBrandSoft : c.textMuted} />
-                <T style={[typo.label, { color: on ? c.onBrandSoft : c.text }]}>{b === 'dentist' ? s.dentist : s.parent}</T>
-              </PressableScale>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* what */}
-      <View style={{ gap: 8 }}>
-        <T style={[typo.caption, { color: c.textMuted }]}>{by === 'dentist' ? s.whatD : s.what}</T>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {FINDINGS.filter((x) => x.by === by).map((x) => {
-            const on = finding === x.key;
-            return (
-              <PressableScale key={x.key} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => { haptic.tap(); setFinding(x.key); }} style={chip(on)}>
-                <T style={[typo.label, { color: on ? c.accentText : c.text }]}>{x[lang]}</T>
-              </PressableScale>
-            );
-          })}
-        </View>
-        {f && by === 'parent' && (lang === 'bm' ? f.adviceBm : f.adviceEn) ? (
-          <Animated.View entering={FadeIn.duration(motion.base)}>
-            <T style={[typo.bodySm, { color: tone(c, f.tone).fg }]}>{lang === 'bm' ? f.adviceBm : f.adviceEn}</T>
+    <View style={{ gap: 12, marginTop: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <T style={typo.heading}>{s.what}</T>
+        {saved ? (
+          <Animated.View entering={FadeIn.duration(motion.base)} exiting={FadeOut.duration(200)} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Check size={14} color={tone(c, 'success').fg} strokeWidth={3} />
+            <T style={[typo.caption, { color: tone(c, 'success').fg }]}>{s.saved}</T>
           </Animated.View>
         ) : null}
       </View>
+      {chips('parent')}
+      {advice ? (
+        <Animated.View entering={FadeIn.duration(motion.base)} style={{ padding: 12, borderRadius: radius.tile, backgroundColor: tone(c, f!.tone).bg }}>
+          <T style={[typo.bodySm, { color: tone(c, f!.tone).fg }]}>{advice}</T>
+        </Animated.View>
+      ) : null}
+      <T style={[typo.caption, { color: c.textSubtle }]}>{s.notDiag}</T>
 
-      {/* date */}
-      <View style={{ gap: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View>
-            <T style={[typo.caption, { color: c.textMuted }]}>{s.date}</T>
-            <T style={typo.label}>{fmt(date, lang)}</T>
-          </View>
-          <PressableScale accessibilityRole="button" onPress={() => setPicking((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 40, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border }}>
-            <T style={typo.label}>{s.changeDate}</T>
-            <ChevronDown size={14} color={c.text} />
-          </PressableScale>
+      {/* the dentist's word, one tap further */}
+      <PressableScale accessibilityRole="button" accessibilityState={{ expanded: dentist }} onPress={() => { haptic.tap(); setDentist((v) => !v); }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, alignSelf: 'flex-start' }}>
+        <Stethoscope size={16} color={WHO_COLOR.dentist} />
+        <T style={[typo.label, { color: c.text }]}>{s.dentistAsk}</T>
+        <View style={{ transform: [{ rotate: dentist ? '180deg' : '0deg' }] }}>
+          <ChevronDown size={16} color={c.textMuted} />
         </View>
-        {picking ? <DatePicker lang={lang} start={date} onSave={(k) => { setDate(k); setPicking(false); }} /> : null}
-      </View>
-
-      {/* note */}
-      <View style={{ gap: 6 }}>
-        <T style={[typo.caption, { color: c.textMuted }]}>{s.note}</T>
-        <TextInput value={note} onChangeText={setNote} placeholder={s.notePh} placeholderTextColor={c.textSubtle} multiline maxLength={400}
-          style={{ fontFamily: fonts.body, fontSize: 16, color: c.text, minHeight: 72, padding: 14, textAlignVertical: 'top', borderRadius: radius.tile, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }} />
-      </View>
-
-      {/* photo */}
-      <View style={{ gap: 8 }}>
-        {photo ? <Image source={{ uri: photo }} resizeMode="cover" style={{ width: '100%', height: 170, borderRadius: radius.tile }} /> : null}
-        <PressableScale accessibilityRole="button"
-          onPress={async () => { const u = await pickPhoto(720); if (u) setPhoto(u); }}
-          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 46, borderRadius: radius.pill, borderWidth: 1, borderStyle: photo ? 'solid' : 'dashed', borderColor: c.borderStrong }}>
-          <Camera size={17} color={c.text} />
-          <T style={typo.label}>{photo ? s.photoChange : s.photo}</T>
-        </PressableScale>
-        <T style={[typo.caption, { color: c.textSubtle }]}>{s.photoNote}</T>
-      </View>
-
-      <Button label={s.save} disabled={!finding} onPress={save} icon={<Check size={18} color={finding ? c.onAccent : c.disabledText} strokeWidth={2.6} />} />
-      <PressableScale accessibilityRole="button" onPress={() => onDone(false)} style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}>
-        <T style={[typo.label, { color: c.textMuted }]}>{s.cancel}</T>
       </PressableScale>
-    </Animated.View>
+      {dentist ? <Animated.View entering={FadeIn.duration(motion.base)}>{chips('dentist')}</Animated.View> : null}
+    </View>
   );
 }
 
@@ -270,15 +249,13 @@ export function ToothSheet({ tooth, onClose }: { tooth: string | null; onClose: 
   const insets = useSafeAreaInsets();
   const { height: H } = useWindowDimensions();
   const reduce = useReducedMotion();
-  const [adding, setAdding] = useState(false);
-  const [toast, setToast] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const y = useSharedValue(H);
   const fade = useSharedValue(0);
 
   useEffect(() => {
     if (!tooth) return;
-    setAdding(false);
-    setToast(false);
+    setShowHistory(false);
     y.value = H;
     y.value = withTiming(0, { duration: reduce ? 0 : 340, easing: motion.ease });
     fade.value = withTiming(1, { duration: reduce ? 0 : 240 });
@@ -298,7 +275,6 @@ export function ToothSheet({ tooth, onClose }: { tooth: string | null; onClose: 
   const isIn = !!erupted[tooth];
   const info = KIND_INFO[kind];
   const list = sorted(records[tooth]);
-  const hasParentOnly = list.length > 0 && list.every((e) => e.by === 'parent');
   const stat = (label: string, value: string) => (
     <View style={{ flex: 1, gap: 2, padding: 12, borderRadius: radius.tile, backgroundColor: c.surface }}>
       <T style={[typo.caption, { color: c.textMuted }]}>{label}</T>
@@ -359,45 +335,30 @@ export function ToothSheet({ tooth, onClose }: { tooth: string | null; onClose: 
               <T style={[typo.label, { flex: 1, fontSize: 15, color: isIn ? tone(c, 'success').fg : c.text }]}>{isIn ? s.isIn : s.markIn}</T>
             </PressableScale>
 
-            {/* records */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
-              <T style={typo.heading}>{s.records}</T>
-              {toast ? (
-                <Animated.View entering={FadeIn.duration(motion.base)} exiting={FadeOut.duration(200)} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <Check size={14} color={tone(c, 'success').fg} strokeWidth={3} />
-                  <T style={[typo.caption, { color: tone(c, 'success').fg }]}>{s.saved}</T>
-                </Animated.View>
-              ) : null}
-            </View>
-            {adding ? (
-              <NewRecord
-                tooth={tooth}
-                onDone={(saved) => {
-                  setAdding(false);
-                  if (saved) {
-                    setToast(true);
-                    setTimeout(() => setToast(false), 2200);
-                  }
-                }}
-              />
-            ) : (
-              <Button kind="soft" label={s.add} onPress={() => { haptic.tap(); setAdding(true); }} icon={<Plus size={18} color={c.accentText} strokeWidth={2.6} />} />
-            )}
+            {/* one tap: what the parent sees on this tooth */}
+            <QuickFindings tooth={tooth} />
+
             {list.length ? (
-              list.map((e) => (
-                <EntryCard
-                  key={e.id}
-                  e={e}
-                  onDelete={() => {
-                    if (e.photo) deletePhoto(e.photo);
-                    removeEntry(tooth, e.id);
-                  }}
-                />
-              ))
-            ) : !adding ? (
-              <T style={[typo.bodySm, { color: c.textMuted }]}>{s.none}</T>
+              <PressableScale accessibilityRole="button" accessibilityState={{ expanded: showHistory }} onPress={() => setShowHistory((v) => !v)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, alignSelf: 'flex-start' }}>
+                <T style={[typo.label, { color: c.textMuted }]}>{s.history} ({list.length})</T>
+                <View style={{ transform: [{ rotate: showHistory ? '180deg' : '0deg' }] }}>
+                  <ChevronDown size={16} color={c.textMuted} />
+                </View>
+              </PressableScale>
             ) : null}
-            {hasParentOnly || adding ? <T style={[typo.caption, { color: c.textSubtle }]}>{s.notDiag}</T> : null}
+            {showHistory
+              ? list.map((e) => (
+                  <EntryCard
+                    key={e.id}
+                    e={e}
+                    onDelete={() => {
+                      if (e.photo) deletePhoto(e.photo);
+                      removeEntry(tooth, e.id);
+                    }}
+                  />
+                ))
+              : null}
           </ScrollView>
         </View>
       </Animated.View>
